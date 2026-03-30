@@ -1,0 +1,16 @@
+{
+  "target": "https://abesit.in",
+  "start_time": "2026-03-30T09:06:42.566258",
+  "vulnerabilities": [],
+  "severity_summary": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 0
+  },
+  "end_time": "2026-03-30T09:06:49.970630",
+  "duration": "0:00:07.404372",
+  "interrupted": true,
+  "urls_scanned_so_far": 5
+}
