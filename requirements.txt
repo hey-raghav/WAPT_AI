@@ -1,2 +1,6 @@
 requests>=2.31.0
 rich>=13.0.0
+google-genai
+anthropic
+flask>=3.0.0
+mitmproxy>=10.0.0

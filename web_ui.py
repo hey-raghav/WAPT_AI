@@ -18,10 +18,29 @@ sys.path.insert(0, str(Path(__file__).parent))
 from core.scanner_engine import ScannerEngine
 from core.report_generator import ReportGenerator
 from ai_providers.ollama_provider import OllamaProvider
+from ai_providers.claude_provider import ClaudeProvider
 from utils.logger import setup_logger
 
 app = Flask(__name__)
 logger = setup_logger()
+
+CLAUDE_SETTINGS_PATH = Path("/home/kali/.claude/settings.json")
+
+
+def _load_claude_config() -> dict:
+    try:
+        with open(CLAUDE_SETTINGS_PATH) as f:
+            settings = json.load(f)
+        env = settings.get("env", {})
+        return {
+            "api_key": env.get("ANTHROPIC_API_KEY", ""),
+            "base_url": env.get("ANTHROPIC_BASE_URL", ""),
+            "model": env.get("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250514"),
+        }
+    except Exception:
+        return {"api_key": "", "base_url": "", "model": "claude-sonnet-4-5-20250514"}
+from sentinel.dashboard import sentinel_bp
+app.register_blueprint(sentinel_bp)
 
 # In-memory job store  {job_id: {status, log, results, config}}
 JOBS: dict = {}
@@ -88,12 +107,30 @@ def _run_scan(job_id: str, config: dict):
         # AI provider
         ai_provider = None
         if not config['no_ai']:
-            try:
-                log(f"[{datetime.now().strftime('%H:%M:%S')}] Connecting to Ollama ({config.get('model','llama3.2:3b')})...")
-                ai_provider = OllamaProvider(scan_config['ollama'])
-                log(f"[{datetime.now().strftime('%H:%M:%S')}] Ollama connected OK")
-            except Exception as e:
-                log(f"[{datetime.now().strftime('%H:%M:%S')}] Ollama unavailable: {e} — using built-in payloads")
+            provider_choice = config.get('ai_provider', 'claude')
+            if provider_choice == 'claude':
+                try:
+                    claude_cfg = _load_claude_config()
+                    model_override = config.get('claude_model', '')
+                    claude_model = model_override or claude_cfg['model']
+                    log(f"[{datetime.now().strftime('%H:%M:%S')}] Connecting to Claude ({claude_model})...")
+                    claude_config = {
+                        "api_key": claude_cfg['api_key'],
+                        "model": claude_model,
+                    }
+                    if claude_cfg['base_url']:
+                        claude_config["base_url"] = claude_cfg['base_url']
+                    ai_provider = ClaudeProvider(claude_config)
+                    log(f"[{datetime.now().strftime('%H:%M:%S')}] Claude connected OK")
+                except Exception as e:
+                    log(f"[{datetime.now().strftime('%H:%M:%S')}] Claude unavailable: {e} — using built-in payloads")
+            else:
+                try:
+                    log(f"[{datetime.now().strftime('%H:%M:%S')}] Connecting to Ollama ({config.get('model','llama3.2:3b')})...")
+                    ai_provider = OllamaProvider(scan_config['ollama'])
+                    log(f"[{datetime.now().strftime('%H:%M:%S')}] Ollama connected OK")
+                except Exception as e:
+                    log(f"[{datetime.now().strftime('%H:%M:%S')}] Ollama unavailable: {e} — using built-in payloads")
 
         # Monkey-patch console.print to capture logs
         import rich.console as _rc
@@ -192,6 +229,8 @@ def start_scan():
         'full_scan':       data.get('scan_mode') == 'full',
         'quick_scan':      data.get('scan_mode') == 'quick',
         'no_ai':           bool(data.get('no_ai', True)),
+        'ai_provider':     data.get('ai_provider', 'claude'),
+        'claude_model':    data.get('claude_model', ''),
         'model':           data.get('model', 'llama3.2:3b'),
         'ollama_url':      data.get('ollama_url', 'http://localhost:11434'),
         'ollama_timeout':  int(data.get('ollama_timeout', 300)),
@@ -264,23 +303,23 @@ HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WAPT-AI</title>
-<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root {
-  --red:     #FF3B3B;
-  --red-dim: #7a1414;
-  --red-glow:#FF3B3B44;
-  --bg:      #11131A;
-  --surface: #191c26;
-  --card:    #1e2130;
-  --border:  #2a2e40;
-  --text:    #dde1f0;
-  --muted:   #5a6080;
-  --green:   #00e676;
-  --orange:  #ff8c00;
-  --yellow:  #ffd000;
-  --mono:    'Share Tech Mono', monospace;
-  --sans:    'Rajdhani', sans-serif;
+  --red:     #ff3b30;
+  --red-dim: #ffe5e3;
+  --red-glow:#ff3b3022;
+  --bg:      #f2f2f7;
+  --surface: #ffffff;
+  --card:    #ffffff;
+  --border:  #d1d1d6;
+  --text:    #1c1c1e;
+  --muted:   #8e8e93;
+  --green:   #34c759;
+  --orange:  #ff9500;
+  --yellow:  #ff9f0a;
+  --mono:    'JetBrains Mono', monospace;
+  --sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 *, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
 
@@ -288,77 +327,47 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  font-size: 15px;
+  font-size: 14px;
   min-height: 100vh;
   overflow-x: hidden;
-}
-
-/* Scanline overlay */
-body::before {
-  content:'';
-  position:fixed; inset:0; pointer-events:none; z-index:999;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 2px,
-    rgba(0,0,0,0.03) 2px,
-    rgba(0,0,0,0.03) 4px
-  );
-}
-
-/* Grid background */
-body::after {
-  content:'';
-  position:fixed; inset:0; pointer-events:none; z-index:0;
-  background-image:
-    linear-gradient(rgba(255,59,59,0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,59,59,0.04) 1px, transparent 1px);
-  background-size: 40px 40px;
 }
 
 /* ── Header ── */
 header {
   position: relative; z-index:10;
-  background: linear-gradient(180deg, #0d0f17 0%, transparent 100%);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding: 0 40px;
+  padding: 0 32px;
   display: flex; align-items: center; justify-content: space-between;
-  height: 64px;
+  height: 56px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
 }
 .logo {
-  font-family: var(--mono);
-  font-size: 22px;
+  font-family: var(--sans);
+  font-size: 20px;
+  font-weight: 700;
   color: var(--red);
-  letter-spacing: 4px;
-  text-shadow: 0 0 20px var(--red-glow);
-  animation: flicker 8s infinite;
+  letter-spacing: 1px;
 }
 .logo span { color: var(--text); }
-@keyframes flicker {
-  0%,95%,97%,100% { opacity:1; }
-  96% { opacity:0.8; }
-}
 .header-right {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--muted);
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
 }
 .status-dot {
   display:inline-block; width:7px; height:7px; border-radius:50%;
-  background: var(--red); margin-right:6px;
-  box-shadow: 0 0 8px var(--red);
-  animation: pulse 2s infinite;
+  background: var(--green); margin-right:6px;
 }
-@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
 
 /* ── Layout ── */
 .layout {
   position: relative; z-index:1;
   display: grid;
-  grid-template-columns: 400px 1fr;
+  grid-template-columns: 380px 1fr;
   gap: 0;
-  height: calc(100vh - 64px);
+  height: calc(100vh - 56px);
 }
 
 /* ── Left panel ── */
@@ -366,17 +375,18 @@ header {
   background: var(--surface);
   border-right: 1px solid var(--border);
   overflow-y: auto;
-  padding: 24px;
-  display: flex; flex-direction: column; gap: 20px;
+  padding: 20px;
+  display: flex; flex-direction: column; gap: 18px;
 }
 
 .section-label {
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: 3px;
-  color: var(--red);
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  color: var(--muted);
   text-transform: uppercase;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   display: flex; align-items: center; gap: 8px;
 }
 .section-label::after {
@@ -384,19 +394,19 @@ header {
   flex:1; height:1px; background: var(--border);
 }
 
-.input-group { display:flex; flex-direction:column; gap:6px; }
+.input-group { display:flex; flex-direction:column; gap:5px; }
 label {
   font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
-  letter-spacing: 1px;
-  font-family: var(--mono);
+  letter-spacing: 0.5px;
 }
 input, select, textarea {
-  background: var(--card);
+  background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 8px;
   color: var(--text);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 13px;
   padding: 10px 12px;
   width: 100%;
@@ -405,54 +415,53 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus {
   border-color: var(--red);
-  box-shadow: 0 0 0 2px var(--red-glow);
+  box-shadow: 0 0 0 3px var(--red-glow);
 }
 input::placeholder, textarea::placeholder { color: var(--muted); }
-select option { background: var(--card); }
+select option { background: var(--surface); }
 textarea { resize: vertical; min-height: 60px; }
 
 /* Target URL - big */
 #url {
   font-size: 14px;
   padding: 12px 14px;
-  border-color: var(--red-dim);
+  font-family: var(--mono);
 }
-#url:focus { border-color: var(--red); }
 
 /* Mode chips */
 .chips {
   display: flex; gap: 8px; flex-wrap: wrap;
 }
 .chip {
-  background: var(--card);
+  background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 3px;
-  padding: 7px 14px;
-  font-family: var(--mono);
-  font-size: 12px;
+  border-radius: 8px;
+  padding: 7px 16px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   transition: all 0.15s;
   color: var(--muted);
-  letter-spacing: 1px;
   user-select: none;
 }
-.chip:hover { border-color: var(--red-dim); color: var(--text); }
+.chip:hover { border-color: var(--red); color: var(--text); }
 .chip.active {
   background: var(--red-dim);
   border-color: var(--red);
   color: var(--red);
-  box-shadow: 0 0 12px var(--red-glow);
+  font-weight: 600;
 }
 
 /* Toggle */
 .toggle-row {
   display:flex; align-items:center; justify-content:space-between;
   padding: 8px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--bg);
 }
 .toggle-row:last-child { border-bottom: none; }
-.toggle-label { font-size:13px; color: var(--text); }
-.toggle-sub { font-size:11px; color: var(--muted); font-family:var(--mono); }
+.toggle-label { font-size:13px; font-weight:500; color: var(--text); }
+.toggle-sub { font-size:11px; color: var(--muted); }
 .toggle {
   position:relative; width:40px; height:22px; cursor:pointer;
 }
@@ -468,8 +477,9 @@ textarea { resize: vertical; min-height: 60px; }
   left:3px; top:3px;
   background:#fff; border-radius:50%;
   transition: transform 0.2s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.15);
 }
-.toggle input:checked + .slider { background: var(--red); }
+.toggle input:checked + .slider { background: var(--green); }
 .toggle input:checked + .slider::before { transform: translateX(18px); }
 
 /* Range */
@@ -482,12 +492,12 @@ input[type=range] {
   border:none; box-shadow:none;
 }
 input[type=range]::-webkit-slider-thumb {
-  -webkit-appearance:none; width:14px; height:14px;
+  -webkit-appearance:none; width:16px; height:16px;
   border-radius:50%; background:var(--red);
-  box-shadow: 0 0 8px var(--red-glow); cursor:pointer;
+  box-shadow: 0 1px 4px rgba(255,59,48,0.3); cursor:pointer;
 }
 .range-val {
-  font-family:var(--mono); font-size:13px; color:var(--red);
+  font-family:var(--mono); font-size:13px; color:var(--red); font-weight:600;
   min-width:24px; text-align:right;
 }
 
@@ -496,37 +506,37 @@ input[type=range]::-webkit-slider-thumb {
   background: var(--red);
   color: #fff;
   border: none;
-  border-radius: 4px;
+  border-radius: 10px;
   padding: 14px;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 14px;
-  letter-spacing: 3px;
+  font-weight: 600;
+  letter-spacing: 1px;
   cursor: pointer;
   width: 100%;
   transition: all 0.15s;
-  position: relative;
-  overflow: hidden;
   text-transform: uppercase;
 }
-.btn-scan:hover { background: #ff5252; box-shadow: 0 0 24px var(--red-glow); }
+.btn-scan:hover { background: #e6342b; box-shadow: 0 4px 12px rgba(255,59,48,0.25); }
 .btn-scan:active { transform: scale(0.98); }
-.btn-scan:disabled { background: var(--red-dim); cursor: not-allowed; opacity:0.6; }
+.btn-scan:disabled { background: #ccc; cursor: not-allowed; opacity:0.6; }
 
 .btn-stop {
   background: transparent;
   color: var(--red);
   border: 1px solid var(--red);
-  border-radius: 4px;
+  border-radius: 10px;
   padding: 10px;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: 12px;
-  letter-spacing:2px;
+  font-weight: 600;
+  letter-spacing:1px;
   cursor: pointer;
   width: 100%;
   transition: all 0.15s;
   display: none;
 }
-.btn-stop:hover { background: var(--red-glow); }
+.btn-stop:hover { background: var(--red-dim); }
 
 /* ── Right panel ── */
 .panel-right {
@@ -542,9 +552,9 @@ input[type=range]::-webkit-slider-thumb {
 }
 .tab {
   padding: 14px 24px;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 2px;
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 500;
   color: var(--muted);
   cursor: pointer;
   border-bottom: 2px solid transparent;
@@ -552,7 +562,7 @@ input[type=range]::-webkit-slider-thumb {
   user-select:none;
 }
 .tab:hover { color: var(--text); }
-.tab.active { color: var(--red); border-bottom-color: var(--red); }
+.tab.active { color: var(--red); border-bottom-color: var(--red); font-weight:600; }
 
 .tab-content { flex:1; overflow:hidden; display:none; }
 .tab-content.active { display:flex; flex-direction:column; }
@@ -560,17 +570,18 @@ input[type=range]::-webkit-slider-thumb {
 /* Terminal log */
 #terminal {
   flex:1; overflow-y:auto;
-  background: #0c0e14;
+  background: #1e1e2e;
   padding: 20px 24px;
   font-family: var(--mono);
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 12px;
+  line-height: 1.8;
+  border-radius: 0;
 }
-.log-line { color: var(--muted); }
-.log-line.info { color: var(--text); }
-.log-line.good { color: var(--green); }
-.log-line.warn { color: var(--yellow); }
-.log-line.err  { color: var(--red); }
+.log-line { color: #a0a0b0; }
+.log-line.info { color: #e0e0e8; }
+.log-line.good { color: #34c759; }
+.log-line.warn { color: #ff9f0a; }
+.log-line.err  { color: #ff3b30; }
 .cursor {
   display:inline-block; width:8px; height:14px;
   background:var(--red); animation: blink 1s infinite; vertical-align:middle;
@@ -585,18 +596,18 @@ input[type=range]::-webkit-slider-thumb {
   flex-shrink:0;
 }
 .stat-cell {
-  text-align:center; padding:12px 8px;
+  text-align:center; padding:14px 8px;
   border-right: 1px solid var(--border);
 }
 .stat-cell:last-child { border-right:none; }
 .stat-num {
-  font-family:var(--mono); font-size:24px; font-weight:700; line-height:1;
+  font-family:var(--sans); font-size:22px; font-weight:700; line-height:1;
 }
 .stat-lbl {
-  font-size:10px; letter-spacing:1px; color:var(--muted);
-  text-transform:uppercase; margin-top:3px;
+  font-size:10px; font-weight:500; letter-spacing:0.5px; color:var(--muted);
+  text-transform:uppercase; margin-top:4px;
 }
-.num-total   { color:#2979ff; }
+.num-total   { color:#007aff; }
 .num-critical{ color:var(--red); }
 .num-high    { color:var(--orange); }
 .num-medium  { color:var(--yellow); }
@@ -605,11 +616,13 @@ input[type=range]::-webkit-slider-thumb {
 /* Findings */
 #findings-panel {
   flex:1; overflow-y:auto; padding:20px 24px;
+  background: var(--bg);
 }
 .finding-card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius:6px; margin-bottom:12px; overflow:hidden;
+  border-radius:10px; margin-bottom:10px; overflow:hidden;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
 }
 .finding-card.critical { border-left:4px solid var(--red); }
 .finding-card.high     { border-left:4px solid var(--orange); }
@@ -620,18 +633,17 @@ input[type=range]::-webkit-slider-thumb {
   display:flex; align-items:center; gap:10px;
   padding:12px 16px;
   cursor:pointer; user-select:none;
-  background: rgba(255,255,255,0.02);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--bg);
 }
-.finding-header:hover { background: rgba(255,255,255,0.04); }
+.finding-header:hover { background: var(--bg); }
 .sev-badge {
-  font-family:var(--mono); font-size:10px; font-weight:700;
-  padding:2px 8px; border-radius:2px; letter-spacing:1px;
+  font-family:var(--sans); font-size:10px; font-weight:700;
+  padding:3px 8px; border-radius:6px; letter-spacing:0.5px;
 }
 .sev-badge.critical { background:var(--red); color:#fff; }
 .sev-badge.high     { background:var(--orange); color:#fff; }
-.sev-badge.medium   { background:var(--yellow); color:#000; }
-.sev-badge.low      { background:var(--green); color:#000; }
+.sev-badge.medium   { background:var(--yellow); color:#fff; }
+.sev-badge.low      { background:var(--green); color:#fff; }
 .finding-title { font-size:14px; font-weight:600; flex:1; }
 .chevron { color:var(--muted); transition:transform 0.2s; font-size:12px; }
 .chevron.open { transform:rotate(90deg); }
@@ -640,44 +652,46 @@ input[type=range]::-webkit-slider-thumb {
 .finding-body.open { display:block; }
 .detail-row { display:flex; gap:12px; margin-bottom:8px; font-size:13px; }
 .detail-key {
-  color:var(--muted); font-family:var(--mono); font-size:11px;
-  text-transform:uppercase; letter-spacing:1px;
+  color:var(--muted); font-family:var(--sans); font-size:11px; font-weight:600;
+  text-transform:uppercase; letter-spacing:0.5px;
   min-width:90px; padding-top:2px;
 }
 .detail-val { color:var(--text); word-break:break-all; flex:1; }
 .detail-val code {
   font-family:var(--mono); font-size:12px;
-  background:rgba(255,59,59,0.1); color:#ff8080;
-  padding:1px 6px; border-radius:3px;
+  background:var(--red-dim); color:var(--red);
+  padding:2px 6px; border-radius:4px;
 }
-.detail-val.payload code { color:var(--yellow); background:rgba(255,208,0,0.08); }
-.detail-val.fix { color:var(--green); }
+.detail-val.payload code { color:#b45309; background:#fef3c7; }
+.detail-val.fix { color:#15803d; }
 
 /* Reports */
 #reports-panel {
   flex:1; overflow-y:auto; padding:24px;
+  background: var(--bg);
 }
 .report-item {
   display:flex; align-items:center; justify-content:space-between;
   background:var(--card); border:1px solid var(--border);
-  border-radius:4px; padding:12px 16px; margin-bottom:8px;
+  border-radius:10px; padding:12px 16px; margin-bottom:8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
 }
 .report-name { font-family:var(--mono); font-size:13px; color:var(--text); }
-.report-ext  { font-family:var(--mono); font-size:11px; color:var(--muted); margin-top:2px; }
+.report-ext  { font-size:11px; color:var(--muted); margin-top:2px; }
 .dl-btn {
-  background:transparent; border:1px solid var(--border);
-  color:var(--muted); border-radius:3px; padding:6px 14px;
-  font-family:var(--mono); font-size:11px; cursor:pointer;
-  transition:all 0.15s; letter-spacing:1px;
+  background:var(--bg); border:1px solid var(--border);
+  color:var(--text); border-radius:6px; padding:6px 14px;
+  font-family:var(--sans); font-size:12px; font-weight:500; cursor:pointer;
+  transition:all 0.15s;
 }
-.dl-btn:hover { border-color:var(--red); color:var(--red); }
+.dl-btn:hover { border-color:var(--red); color:var(--red); background:var(--red-dim); }
 
 .empty-state {
   text-align:center; color:var(--muted);
-  font-family:var(--mono); font-size:13px;
+  font-size:14px;
   padding:60px 20px;
 }
-.empty-state div { font-size:32px; margin-bottom:12px; opacity:0.4; }
+.empty-state div { font-size:32px; margin-bottom:12px; opacity:0.3; }
 
 /* Progress bar */
 .prog-bar {
@@ -685,7 +699,6 @@ input[type=range]::-webkit-slider-thumb {
 }
 .prog-fill {
   height:100%; background:var(--red);
-  box-shadow: 0 0 8px var(--red);
   width:0%; transition:width 0.5s;
 }
 .prog-fill.indeterminate {
@@ -704,13 +717,12 @@ input[type=range]::-webkit-slider-thumb {
 
 /* Warning banner */
 .warn-banner {
-  background: rgba(255,59,59,0.08);
-  border-bottom:1px solid var(--red-dim);
+  background: var(--red-dim);
+  border-bottom:1px solid var(--border);
   padding:6px 40px;
-  font-family:var(--mono);
-  font-size:11px;
+  font-size:12px;
+  font-weight:500;
   color:var(--red);
-  letter-spacing:2px;
   text-align:center;
   position:relative; z-index:10;
 }
@@ -720,6 +732,10 @@ input[type=range]::-webkit-slider-thumb {
 
 <header>
   <div class="logo">WAPT<span>-</span>AI</div>
+  <div style="display:flex;gap:4px">
+    <a href="/" style="font-family:var(--sans);font-size:13px;font-weight:600;color:var(--red);text-decoration:none;padding:8px 16px;border-radius:8px;background:var(--red-dim)">Scanner</a>
+    <a href="/sentinel" style="font-family:var(--sans);font-size:13px;font-weight:500;color:var(--muted);text-decoration:none;padding:8px 16px;border-radius:8px;transition:all 0.15s">Sentinel</a>
+  </div>
   <div class="header-right">
     <span class="status-dot"></span>WEB APPLICATION PENETRATION TESTING v1.0
   </div>
@@ -807,18 +823,41 @@ input[type=range]::-webkit-slider-thumb {
 
     <!-- AI options (hidden when no-ai checked) -->
     <div id="ai-section" style="display:none">
-      <div class="section-label">OLLAMA / AI</div>
+      <div class="section-label">AI PROVIDER</div>
       <div class="input-group" style="margin-bottom:10px">
-        <label>MODEL</label>
-        <input id="model" type="text" value="llama3.2:3b">
+        <label>PROVIDER</label>
+        <select id="ai-provider" onchange="toggleProviderOptions()">
+          <option value="claude">Claude (from Claude Code settings)</option>
+          <option value="ollama">Ollama (local)</option>
+        </select>
       </div>
-      <div class="input-group" style="margin-bottom:10px">
-        <label>OLLAMA URL</label>
-        <input id="ollama-url" type="text" value="http://localhost:11434">
+      <div id="claude-options">
+        <div class="input-group" style="margin-bottom:10px">
+          <label>MODEL</label>
+          <select id="claude-model">
+            <option value="">Default (from settings.json)</option>
+            <option value="claude-sonnet-4-5-20250514">claude-sonnet-4-5</option>
+            <option value="claude-haiku-4-5-20251001">claude-haiku-4-5</option>
+            <option value="claude-opus-4-6">claude-opus-4-6</option>
+          </select>
+        </div>
+        <div style="font-size:12px;color:var(--muted);padding:6px 0">
+          Reads API key from <span style="font-family:var(--mono);font-size:11px">/home/kali/.claude/settings.json</span>
+        </div>
       </div>
-      <div class="input-group">
-        <label>TIMEOUT (seconds)</label>
-        <input id="ollama-timeout" type="number" value="300" min="60" max="3600">
+      <div id="ollama-options" style="display:none">
+        <div class="input-group" style="margin-bottom:10px">
+          <label>MODEL</label>
+          <input id="model" type="text" value="llama3.2:3b">
+        </div>
+        <div class="input-group" style="margin-bottom:10px">
+          <label>OLLAMA URL</label>
+          <input id="ollama-url" type="text" value="http://localhost:11434">
+        </div>
+        <div class="input-group">
+          <label>TIMEOUT (seconds)</label>
+          <input id="ollama-timeout" type="number" value="300" min="60" max="3600">
+        </div>
       </div>
     </div>
 
@@ -844,16 +883,15 @@ input[type=range]::-webkit-slider-thumb {
     <div class="prog-bar"><div class="prog-fill" id="prog-fill"></div></div>
 
     <!-- Terminal -->
-    <div class="tab-content active" id="tab-terminal" style="background:#0c0e14;">
+    <div class="tab-content active" id="tab-terminal" style="background:#1e1e2e;">
       <div id="terminal">
-        <div class="log-line" style="color:var(--red);margin-bottom:16px">
-██╗    ██╗ █████╗ ██████╗ ████████╗      █████╗ ██╗<br>
-██║    ██║██╔══██╗██╔══██╗╚══██╔══╝     ██╔══██╗██║<br>
-██║ █╗ ██║███████║██████╔╝   ██║   █████╗███████║██║<br>
-██║███╗██║██╔══██║██╔═══╝    ██║   ╚════╝██╔══██║██║<br>
-╚███╔███╔╝██║  ██║██║        ██║         ██║  ██║██║<br>
- ╚══╝╚══╝ ╚═╝  ╚═╝╚═╝        ╚═╝         ╚═╝  ╚═╝╚═╝
-        </div>
+        <div class="log-line" style="color:var(--red);margin-bottom:16px;white-space:pre;font-family:var(--mono);font-size:11px;line-height:1.3">
+██╗    ██╗ █████╗ ██████╗ ████████╗       █████╗ ██╗
+██║    ██║██╔══██╗██╔══██╗╚══██╔══╝      ██╔══██╗██║
+██║ █╗ ██║███████║██████╔╝   ██║   █████╗███████║██║
+██║███╗██║██╔══██║██╔═══╝    ██║   ╚════╝██╔══██║██║
+╚███╔███╔╝██║  ██║██║        ██║         ██║  ██║██║
+ ╚══╝╚══╝ ╚═╝  ╚═╝╚═╝        ╚═╝         ╚═╝  ╚═╝╚═╝</div>
         <div class="log-line" style="color:var(--muted)">Web Application Penetration Testing · AI-Powered</div>
         <div class="log-line" style="color:var(--muted);margin-bottom:24px">Configure options on the left, then click [ INITIATE SCAN ]</div>
         <div class="log-line" id="cursor-line"><span class="cursor"></span></div>
@@ -910,6 +948,13 @@ document.getElementById('opt-noai').addEventListener('change', e => {
   document.getElementById('ai-section').style.display = e.target.checked ? 'none' : 'block';
 });
 
+// ── Provider toggle ──────────────────────────────────────────────────────
+function toggleProviderOptions() {
+  const prov = document.getElementById('ai-provider').value;
+  document.getElementById('claude-options').style.display = prov === 'claude' ? 'block' : 'none';
+  document.getElementById('ollama-options').style.display = prov === 'ollama' ? 'block' : 'none';
+}
+
 // ── Tabs ──────────────────────────────────────────────────────────────────
 function switchTab(name, el) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -955,6 +1000,8 @@ async function startScan() {
     proxy:          document.getElementById('proxy').value.trim(),
     headers:        document.getElementById('headers').value.trim(),
     cookies:        document.getElementById('cookies').value.trim(),
+    ai_provider:    document.getElementById('ai-provider').value,
+    claude_model:   document.getElementById('claude-model').value.trim(),
     model:          document.getElementById('model').value.trim(),
     ollama_url:     document.getElementById('ollama-url').value.trim(),
     ollama_timeout: parseInt(document.getElementById('ollama-timeout').value),

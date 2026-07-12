@@ -23,6 +23,8 @@ from core.scanner_engine import ScannerEngine
 from core.report_generator import ReportGenerator
 from utils.logger import setup_logger
 from ai_providers.ollama_provider import OllamaProvider
+from ai_providers.gemini_provider import GeminiProvider
+from ai_providers.claude_provider import ClaudeProvider
 
 console = Console()
 logger  = setup_logger()
@@ -88,6 +90,16 @@ Press Ctrl+C during any scan to stop and save results immediately.
     parser.add_argument('--format', type=str, choices=['html','json','txt'],
                         default='html', help='Report format (default: html)')
     parser.add_argument('-o', '--output', type=str, help='Output file path')
+    
+    parser.add_argument('--ai-provider',   type=str, choices=['ollama', 'gemini', 'claude'], default='ollama',
+                        help='AI provider for payloads (default: ollama)')
+    parser.add_argument('--gemini-api-key',type=str, help='Gemini API key (or GEMINI_API_KEY env var)')
+    parser.add_argument('--gemini-model',  type=str, default='gemini-2.5-flash',
+                        help='Gemini model (default: gemini-2.5-flash)')
+    parser.add_argument('--claude-api-key',type=str, help='Claude API key (or ANTHROPIC_API_KEY env var)')
+    parser.add_argument('--claude-model',  type=str, default='claude-haiku-4-5',
+                        help='Claude model (default: claude-haiku-4-5)')
+
     parser.add_argument('--model',         type=str, default='llama3.2:3b',
                         help='Ollama model name (default: llama3.2:3b)')
     parser.add_argument('--ollama-url',    type=str, default='http://localhost:11434',
@@ -195,6 +207,18 @@ def build_config(args) -> Dict:
             "max_tokens":  200,
             "retries":     1,
         },
+        "gemini": {
+            "api_key":     args.gemini_api_key,
+            "model":       args.gemini_model,
+            "temperature": 0.3,
+            "max_tokens":  200,
+        },
+        "claude": {
+            "api_key":     args.claude_api_key,
+            "model":       args.claude_model,
+            "temperature": 0.3,
+            "max_tokens":  200,
+        },
         "reporting": {
             "enabled":        True,
             "default_format": args.format,
@@ -279,7 +303,17 @@ def main():
     info.add_row("Threads",     str(args.threads))
     info.add_row("Scan Mode",   scan_mode)
     info.add_row("Recon",       "Enabled" if args.recon else "Disabled")
-    info.add_row("AI Payloads", "Disabled (built-in)" if args.no_ai else f"Ollama / {args.model}")
+    
+    if args.no_ai:
+        ai_status = "Disabled (built-in)"
+    elif getattr(args, 'ai_provider', 'ollama') == 'gemini':
+        ai_status = f"Gemini / {args.gemini_model}"
+    elif getattr(args, 'ai_provider', 'ollama') == 'claude':
+        ai_status = f"Claude / {args.claude_model}"
+    else:
+        ai_status = f"Ollama / {args.model}"
+        
+    info.add_row("AI Payloads", ai_status)
     if args.proxy:
         info.add_row("Proxy",   args.proxy)
     console.print(Panel(info, title="[bold red]WAPT-AI Scan Configuration[/bold red]", border_style="red"))
@@ -288,14 +322,34 @@ def main():
     # AI provider init
     ai_provider = None
     if not args.no_ai:
-        console.print("[dim]Connecting to Ollama...[/dim]")
-        try:
-            ai_provider = OllamaProvider(config.get('ollama', {}))
-            console.print(f"[green]✓[/green] Ollama connected — model: [bold]{args.model}[/bold]\n")
-        except Exception as e:
-            console.print(f"[yellow]⚠[/yellow] Ollama unavailable: {e}")
-            console.print("[yellow]  Falling back to built-in payloads.[/yellow]\n")
-            config['vulnerability_scanner']['use_ai_payloads'] = False
+        provider_choice = getattr(args, 'ai_provider', 'ollama')
+        if provider_choice == 'gemini':
+            console.print("[dim]Connecting to Gemini API...[/dim]")
+            try:
+                ai_provider = GeminiProvider(config.get('gemini', {}))
+                console.print(f"[green]✓[/green] Gemini connected — model: [bold]{args.gemini_model}[/bold]\n")
+            except Exception as e:
+                console.print(f"[yellow]⚠[/yellow] Gemini unavailable: {e}")
+                console.print("[yellow]  Falling back to built-in payloads.[/yellow]\n")
+                config['vulnerability_scanner']['use_ai_payloads'] = False
+        elif provider_choice == 'claude':
+            console.print("[dim]Connecting to Claude API...[/dim]")
+            try:
+                ai_provider = ClaudeProvider(config.get('claude', {}))
+                console.print(f"[green]✓[/green] Claude connected — model: [bold]{args.claude_model}[/bold]\n")
+            except Exception as e:
+                console.print(f"[yellow]⚠[/yellow] Claude unavailable: {e}")
+                console.print("[yellow]  Falling back to built-in payloads.[/yellow]\n")
+                config['vulnerability_scanner']['use_ai_payloads'] = False
+        else:
+            console.print("[dim]Connecting to Ollama...[/dim]")
+            try:
+                ai_provider = OllamaProvider(config.get('ollama', {}))
+                console.print(f"[green]✓[/green] Ollama connected — model: [bold]{args.model}[/bold]\n")
+            except Exception as e:
+                console.print(f"[yellow]⚠[/yellow] Ollama unavailable: {e}")
+                console.print("[yellow]  Falling back to built-in payloads.[/yellow]\n")
+                config['vulnerability_scanner']['use_ai_payloads'] = False
 
     # Build scanner
     scanner = ScannerEngine(

@@ -1,0 +1,20 @@
+{
+  "target": "http://example.com/",
+  "start_time": "2026-03-31T13:08:34.574764",
+  "urls_crawled": 1,
+  "discovered_urls": [
+    "http://example.com/"
+  ],
+  "vulnerabilities": [],
+  "severity_summary": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 0
+  },
+  "end_time": "2026-03-31T13:08:36.915760",
+  "duration": "0:00:02.340996",
+  "interrupted": true,
+  "urls_scanned_so_far": 1
+}

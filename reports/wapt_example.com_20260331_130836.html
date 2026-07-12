@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WAPT-AI Report — http://example.com/</title>
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #111118;
+    --card: #16161f;
+    --border: #2a2a3a;
+    --text: #e0e0f0;
+    --muted: #666680;
+    --red: #ff2d55;
+    --red-dim: #7a1528;
+    --orange: #ff6a00;
+    --yellow: #ffd000;
+    --green: #00e676;
+    --blue: #2979ff;
+    --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+    --font: 'Segoe UI', system-ui, sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; }
+
+  header {
+    background: linear-gradient(135deg, #0d0d14 0%, #1a0010 100%);
+    border-bottom: 2px solid var(--red);
+    padding: 32px 40px;
+    display: flex; justify-content: space-between; align-items: flex-end;
+  }
+  .logo { font-family: var(--font-mono); font-size: 28px; font-weight: 700; color: var(--red); letter-spacing: 4px; }
+  .logo span { color: var(--text); }
+  .meta { text-align: right; color: var(--muted); font-size: 12px; line-height: 1.8; }
+  .meta b { color: var(--text); }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 16px;
+    padding: 24px 40px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .stat {
+    padding: 16px; border-radius: 6px; text-align: center;
+    border: 1px solid var(--border);
+  }
+  .stat .num { font-size: 36px; font-weight: 700; font-family: var(--font-mono); }
+  .stat .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-top: 4px; }
+  .stat.crit { border-color: var(--red); } .stat.crit .num { color: var(--red); }
+  .stat.high { border-color: var(--orange); } .stat.high .num { color: var(--orange); }
+  .stat.med  { border-color: var(--yellow); } .stat.med .num { color: var(--yellow); }
+  .stat.low  { border-color: var(--green); } .stat.low .num { color: var(--green); }
+  .stat.tot  { border-color: var(--blue); } .stat.tot .num { color: var(--blue); }
+
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 24px; }
+  section { margin-bottom: 40px; }
+  h2 { color: var(--red); font-family: var(--font-mono); font-size: 16px; letter-spacing: 2px;
+        text-transform: uppercase; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 20px; }
+
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+           margin-bottom: 16px; overflow: hidden; }
+  .card.crit { border-left: 4px solid var(--red); }
+  .card.high  { border-left: 4px solid var(--orange); }
+  .card.med   { border-left: 4px solid var(--yellow); }
+  .card.low   { border-left: 4px solid var(--green); }
+  .card.info  { border-left: 4px solid var(--blue); }
+
+  .card-header { display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+                  background: rgba(255,255,255,0.02); border-bottom: 1px solid var(--border); }
+  .card-header h3 { font-size: 15px; font-weight: 600; }
+
+  .badge { font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+            padding: 3px 8px; border-radius: 3px; letter-spacing: 1px; }
+  .badge.crit { background: var(--red); color: #fff; }
+  .badge.high { background: var(--orange); color: #fff; }
+  .badge.med  { background: var(--yellow); color: #000; }
+  .badge.low  { background: var(--green); color: #000; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 20px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 1px;
+        width: 120px; font-weight: 600; white-space: nowrap; }
+  td:last-child { border-bottom: none; }
+  tr:last-child td { border-bottom: none; }
+
+  code { font-family: var(--font-mono); font-size: 12px; background: rgba(255,45,85,0.08);
+          color: #ff8aa0; padding: 2px 6px; border-radius: 3px; word-break: break-all; }
+  code.payload { color: var(--yellow); background: rgba(255,208,0,0.08); }
+  .fix { color: var(--green); }
+
+  footer { text-align: center; padding: 24px; color: var(--muted); font-size: 12px;
+            border-top: 1px solid var(--border); }
+  .warning { color: var(--red); font-weight: 700; }
+
+  @media (max-width: 600px) { header { flex-direction: column; gap: 16px; } .stats { padding: 16px; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="logo">WAPT<span>-</span>AI</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:4px;letter-spacing:2px;">WEB APPLICATION PENETRATION TESTING</div>
+  </div>
+  <div class="meta">
+    <b>Target</b> http://example.com/<br>
+    <b>Date</b> 2026-03-31 13:08:36<br>
+    <b>Duration</b> 0:00:02.340996<br>
+    <b>URLs Scanned</b> 1<br>
+    <b>AI Model</b> Ollama / llama3.2:3b
+  </div>
+</header>
+
+<div class="stats">
+  <div class="stat tot"><div class="num">0</div><div class="lbl">Total Findings</div></div>
+  <div class="stat crit"><div class="num">0</div><div class="lbl">Critical</div></div>
+  <div class="stat high"><div class="num">0</div><div class="lbl">High</div></div>
+  <div class="stat med"><div class="num">0</div><div class="lbl">Medium</div></div>
+  <div class="stat low"><div class="num">0</div><div class="lbl">Low</div></div>
+</div>
+
+<main>
+  
+
+  <section>
+    <h2>⚡ Vulnerability Findings</h2>
+    <div class="card info"><div class="card-header"><h3>No vulnerabilities detected.</h3></div></div>
+  </section>
+</main>
+
+<footer>
+  <p class="warning">⚠ CONFIDENTIAL — FOR AUTHORISED SECURITY PERSONNEL ONLY ⚠</p>
+  <p style="margin-top:8px;">Generated by <b>WAPT-AI</b> · Ollama/llama3.2:3b · 2026</p>
+</footer>
+</body>
+</html>
